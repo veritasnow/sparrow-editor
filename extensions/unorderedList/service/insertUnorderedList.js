@@ -16,6 +16,9 @@ export function createUnorderedListInsert({
     function insertUnorderedList() {
         const activeKey = selectionAPI.getActiveKey();
 
+        console.log('[LIST INSERT 1] activeKey:', activeKey);
+        console.log('[LIST INSERT 2] lastValidPosition:', selectionAPI.getLastValidPosition());        
+
         if (!activeKey) return false;
 
         if (activeKey === selectionAPI.getMainKey()) {
@@ -23,6 +26,7 @@ export function createUnorderedListInsert({
             if (!pos) return false;
 
             const editorState = stateAPI.get(activeKey);
+            console.log('[LIST INSERT 3] editorState:', structuredClone(editorState));
             if (!editorState) return false;
 
             const { lineIndex, absoluteOffset } = pos;
@@ -37,6 +41,10 @@ export function createUnorderedListInsert({
                 absoluteOffset
             );
 
+            console.log('[LIST INSERT 4] listChunk:', structuredClone(listChunk));
+            console.log('[LIST INSERT 5] combinedText:', combinedText);
+            console.log('[LIST INSERT 6] newState:', structuredClone(newState));
+
             if (!listChunk) return false;
 
             const initialLines = [
@@ -45,11 +53,16 @@ export function createUnorderedListInsert({
                 ])
             ];
 
+            console.log('[LIST INSERT 7] initialLines:', structuredClone(initialLines));
+
             // 리스트 내부 컨테이너 초기화
             stateAPI.save(listChunk.id, initialLines, false);
 
             // 부모 컨테이너 상태 저장
             stateAPI.save(activeKey, newState);
+
+            console.log('[LIST INSERT 8] saved listState:', structuredClone(stateAPI.get(listChunk.id)));
+            console.log('[LIST INSERT 9] saved parentState:', structuredClone(stateAPI.get(activeKey)));
 
             const nextCursorPos = {
                 containerId: listChunk.id,
@@ -63,13 +76,38 @@ export function createUnorderedListInsert({
 
             stateAPI.saveCursor(nextCursorPos);
 
+            console.log('[LIST CURSOR 1] saveCursor:', nextCursorPos);
+
             uiAPI.renderLine(lineIndex, newState[lineIndex], {
                 key: activeKey,
                 shouldRenderSub: true
             });
 
+            console.log('[LIST CURSOR 2] after render:', {
+                activeKey: selectionAPI.getActiveKey(),
+                context: selectionAPI.getSelectionContext(),
+                listElement: document.getElementById(listChunk.id)
+            });
+
             setTimeout(() => {
+
+                console.log('[LIST CURSOR 3] before restore:', {
+                    activeKey: selectionAPI.getActiveKey(),
+                    context: selectionAPI.getSelectionContext(),
+                    listElement: document.getElementById(listChunk.id),
+                    listState: stateAPI.get(listChunk.id)
+                });                
+
                 selectionAPI.restoreCursor(nextCursorPos);
+
+                console.log('[LIST CURSOR 4] after restore:', {
+                    activeKey: selectionAPI.getActiveKey(),
+                    context: selectionAPI.getSelectionContext(),
+                    browserSelection: window.getSelection()?.toString(),
+                    anchorNode: window.getSelection()?.anchorNode,
+                    anchorOffset: window.getSelection()?.anchorOffset
+                });
+
             }, 0);
 
             return true;
@@ -127,7 +165,14 @@ function buildListInsertion(
     const listChunk = listHandler.create(1, [combinedText]);
 
     // 렌더러가 기대하는 데이터 구조 유지
-    listChunk.data = [{ index: 0 }];
+    const initialLine = EditorLineModel('left', [
+        TextChunkModel('text', combinedText || '', {})
+    ]);
+
+    listChunk.data = [{
+        index: 0,
+        line: initialLine
+    }];
 
     const newState = [...editorState];
 
