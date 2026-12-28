@@ -1,76 +1,164 @@
-// /core/keyInput/serivces/calculateDeleteSelectionState.js
 import { EditorLineModel } from '../../../../../model/editorLineModel.js';
-import { splitChunkByOffset, cloneChunk, normalizeLineChunks } from '../../../../../utils/mergeUtils.js';
-import { chunkRegistry } from '../../../../chunk/chunkRegistry.js'; // 레지스트리 도입
+import {
+    splitChunkByOffset,
+    cloneChunk,
+    normalizeLineChunks
+} from '../../../../../utils/mergeUtils.js';
+import { chunkRegistry } from '../../../../chunk/chunkRegistry.js';
 
-/**
- * 선택 영역(Range) 삭제 상태 계산
- */
 export function calculateDeleteSelectionState(editorState, ranges) {
+    if (!ranges?.length) {
+        return {
+            type: 'noop',
+            newState: editorState
+        };
+    }
+
     const startRange = ranges[0];
-    const endRange   = ranges[ranges.length - 1];
+    const endRange = ranges[ranges.length - 1];
 
-    const { lineIndex: startLineIdx, startIndex: startOffset } = startRange;
-    const { lineIndex: endLineIdx, endIndex: endOffset } = endRange;
+    const {
+        lineIndex: startLineIdx,
+        startIndex: startOffset
+    } = startRange;
 
-    const newState = [...editorState];
+    const {
+        lineIndex: endLineIdx,
+        endIndex: endOffset
+    } = endRange;
+
     const startLine = editorState[startLineIdx];
     const endLine = editorState[endLineIdx];
+
+    if (!startLine || !endLine) {
+        return {
+            type: 'noop',
+            newState: editorState
+        };
+    }
+
+    const newState = [...editorState];
 
     let beforeChunks = [];
     let afterChunks = [];
 
-    // 시작 라인의 앞부분 수집
+    // 1. 시작 라인의 선택 영역 이전 청크
     let acc = 0;
+
     startLine.chunks.forEach(chunk => {
         const handler = chunkRegistry.get(chunk.type);
         const len = handler.getLength(chunk);
+
         if (acc + len <= startOffset) {
             beforeChunks.push(cloneChunk(chunk));
         } else if (acc < startOffset) {
-            const { before } = splitChunkByOffset(chunk, startOffset - acc, len);
+            const { before } = splitChunkByOffset(
+                chunk,
+                startOffset - acc,
+                len
+            );
+
             beforeChunks.push(...before);
         }
+
         acc += len;
     });
 
-    // 끝 라인의 뒷부분 수집
+    // 2. 끝 라인의 선택 영역 이후 청크
     acc = 0;
+
     endLine.chunks.forEach(chunk => {
         const handler = chunkRegistry.get(chunk.type);
         const len = handler.getLength(chunk);
+
         if (acc >= endOffset) {
             afterChunks.push(cloneChunk(chunk));
         } else if (acc < endOffset && acc + len > endOffset) {
-            const { after } = splitChunkByOffset(chunk, 0, endOffset - acc);
+            const { after } = splitChunkByOffset(
+                chunk,
+                0,
+                endOffset - acc
+            );
+
             afterChunks.push(...after);
         }
+
         acc += len;
     });
 
-    // 라인 합치기
-    const finalChunks = normalizeLineChunks([...beforeChunks, ...afterChunks]);
-    newState[startLineIdx] = EditorLineModel(startLine.align, finalChunks);
+    // 3. 선택 영역 제거 및 줄 병합
+    const finalChunks = normalizeLineChunks([
+        ...beforeChunks,
+        ...afterChunks
+    ]);
 
-    // 사이 라인들 삭제
+    newState[startLineIdx] = EditorLineModel(
+        startLine.align,
+        finalChunks
+    );
+
     const deleteCount = endLineIdx - startLineIdx;
+
     if (deleteCount > 0) {
         newState.splice(startLineIdx + 1, deleteCount);
     }
 
-    // 커서는 선택 영역의 시작점에 위치
+    // 4. 실제 청크 기준 커서 위치 계산
+    const anchor = getSelectionAnchor(finalChunks, startOffset);
+
     return {
+        type: 'selection',
         newState,
         newPos: {
             lineIndex: startLineIdx,
-            anchor: {
-                chunkIndex: 0, // normalize 후 첫 번째 텍스트 청크일 확률이 높음 (추후 정교화 가능)
-                type: 'text',
-                offset: startOffset
-            }
+            anchor
         },
-        deletedLineIndex: deleteCount > 0 ? { start: startLineIdx + 1, count: deleteCount } : null,
-        updatedLineIndex: startLineIdx,
-        isListLineMerge : false        
+        deletedLineIndex: deleteCount > 0
+            ? {
+                start: startLineIdx + 1,
+                count: deleteCount
+            }
+            : null,
+        updatedLineIndex: startLineIdx
+    };
+}
+
+/**
+ * 논리적 offset에 해당하는 커서 anchor 계산
+ */
+function getSelectionAnchor(chunks, offset) {
+    if (!chunks.length) {
+        return {
+            chunkIndex: 0,
+            type: 'text',
+            offset: 0
+        };
+    }
+
+    let acc = 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const handler = chunkRegistry.get(chunk.type);
+        const len = handler.getLength(chunk);
+
+        if (offset <= acc + len) {
+            return {
+                chunkIndex: i,
+                type: chunk.type,
+                offset: Math.max(0, Math.min(offset - acc, len))
+            };
+        }
+
+        acc += len;
+    }
+
+    const lastIndex = chunks.length - 1;
+    const lastChunk = chunks[lastIndex];
+
+    return {
+        chunkIndex: lastIndex,
+        type: lastChunk.type,
+        offset: chunkRegistry.get(lastChunk.type).getLength(lastChunk)
     };
 }
